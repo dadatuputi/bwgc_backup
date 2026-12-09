@@ -1,6 +1,6 @@
 # Pinned to a minor version rather than :latest so a rebuild is reproducible and
 # a base image bump is a reviewable change. Dependabot proposes the bump.
-FROM alpine:3.24
+FROM alpine:3.25
 
 # rclone comes from the Alpine community repository so apk verifies its
 # signature. Alpine's build can lag upstream; if a newer release is needed, pin

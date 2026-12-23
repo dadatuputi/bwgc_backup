@@ -14,7 +14,7 @@ schedule_error() {
     echo "needs exactly 5 fields, got: $1"
   else
     case "$1" in
-      *[!0-9*,/\ ---]*) echo "has unexpected characters: $1" ;;
+      *[!0-9A-Za-z*,/\ ---]*) echo "has unexpected characters: $1" ;;
       *) return 0 ;;
     esac
   fi

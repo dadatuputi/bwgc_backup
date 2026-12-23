@@ -23,3 +23,14 @@ assert_contains "$(cat /etc/crontabs/root)" "ash /backup.sh local" "the backup i
 kill -TERM "$INIT"; wait "$INIT"
 cp /tmp/crontab.saved /etc/crontabs/root
 rm -f /tmp/init.out /tmp/crontab.saved
+
+# busybox crond takes day and month names.
+cp /etc/crontabs/root /tmp/crontab.saved
+BACKUP=local BACKUP_SCHEDULE="0 3 * * sun" CHECK_SCHEDULE="0 6 * jan mon" sh /backup_init.sh >/tmp/init.out 2>&1 &
+INIT=$!
+sleep 1
+assert_contains "$(cat /etc/crontabs/root)" "0 3 * * sun ash /backup.sh local" "a schedule with a day name is accepted"
+assert_contains "$(cat /etc/crontabs/root)" "0 6 * jan mon ash /backup.sh check" "a check schedule with names is accepted"
+kill -TERM "$INIT" 2>/dev/null; wait "$INIT"
+cp /tmp/crontab.saved /etc/crontabs/root
+rm -f /tmp/init.out /tmp/crontab.saved

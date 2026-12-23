@@ -104,20 +104,23 @@ if [ "$BACKUP_EMAIL_NOTIFY" = "true" ] && [ -z "${SMTP_HOST:-}" ]; then
 fi
 
 # Initialize e-mail if (using e-mail backup OR BACKUP_EMAIL_NOTIFY is set) AND ssmtp has not been configured
-if { [ "${1:-}" = "email" ] || [ "$BACKUP_EMAIL_NOTIFY" = "true" ]; } && [ ! -f "$MUTTRC" ]; then
+if { case ",${1:-}," in *,email,*) true ;; *) false ;; esac || [ "$BACKUP_EMAIL_NOTIFY" = "true" ]; } && [ ! -f "$MUTTRC" ]; then
   # SMTP_SECURITY takes vaultwarden's values. Mutt 2 requires TLS unless told
   # otherwise (ssl_force_tls is on by default), so every mode sets it: "off"
   # could not send at all, and "starttls" must not depend on that default to
   # refuse a server whose STARTTLS was stripped on the way.
   case "${SMTP_SECURITY:-}" in
     force_tls)
+      : "${SMTP_PORT:=465}"
       SMTP_PROTO=smtps
       MUTT_TLS="set ssl_force_tls=yes" ;;
     off)
+      : "${SMTP_PORT:=25}"
       SMTP_PROTO=smtp
       MUTT_TLS="set ssl_force_tls=no
 set ssl_starttls=no" ;;
     *)
+      : "${SMTP_PORT:=587}"
       SMTP_PROTO=smtp
       MUTT_TLS="set ssl_force_tls=yes
 set ssl_starttls=yes" ;;
@@ -642,7 +645,7 @@ restore_backup() {
   done
 
   if ! cp "$RESTORE_TMP_DIR/db.sqlite3" "/data/db.sqlite3"; then
-    log_error "Failed to restore database. Exiting"
+    log_error "Failed to restore database; the vault is left stopped. The emergency backup is at $EMERGENCY_BACKUP"
     rm -rf "$RESTORE_TMP_DIR"
     exit 1
   fi

@@ -30,3 +30,20 @@ assert_not_contains "$RC" "smtp_pass"                                   "no user
 
 RC=$(muttrc SMTP_SECURITY= SMTP_USERNAME=user SMTP_PASSWORD=secret)
 assert_contains "$RC" "set ssl_force_tls=yes"                           "unset security: TLS required, as starttls"
+
+# SMTP_PORT may be left unset, as vaultwarden allows; the port follows the mode.
+nopt() {
+	rm -f /tmp/muttrc
+	env -u SMTP_PORT SMTP_HOST=mail.example.com BACKUP_EMAIL_NOTIFY=true METADATA_HOST=169.254.255.255 "$@" \
+		sh /backup.sh check >/dev/null 2>&1
+	cat /tmp/muttrc 2>/dev/null
+}
+assert_contains "$(nopt SMTP_SECURITY=starttls)" 'mail.example.com:587"' "no SMTP_PORT: starttls uses 587"
+assert_contains "$(nopt SMTP_SECURITY=force_tls)" 'mail.example.com:465"' "no SMTP_PORT: force_tls uses 465"
+assert_contains "$(nopt SMTP_SECURITY=off)" 'mail.example.com:25"' "no SMTP_PORT: off uses 25"
+
+# email named in a list of methods still sets up mail.
+rm -f /tmp/muttrc
+env SMTP_HOST=mail.example.com SMTP_PORT=587 BACKUP_EMAIL_NOTIFY=false sh /backup.sh local,email >/dev/null 2>&1
+assert_file /tmp/muttrc "local,email configures mail without BACKUP_EMAIL_NOTIFY"
+rm -f /tmp/muttrc

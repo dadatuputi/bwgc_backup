@@ -59,3 +59,9 @@ assert_contains "$OUT" "Copy log with nowhere:" "the failed remote is named"
 assert_eq "$(archives "$REMOTE_DIR")" 1 "the reachable remote still receives the archive"
 
 rm -rf "$REMOTE_DIR" "$RC"
+
+# Method names are matched whole, not as patterns.
+reset_data
+OUT=$(sh /backup.sh 'l.cal' 2>&1); STATUS=$?
+assert_status "$STATUS" 1 "a method name that only matches as a pattern is refused"
+assert_contains "$OUT" "Invalid backup method 'l.cal'" "the refused method is named"

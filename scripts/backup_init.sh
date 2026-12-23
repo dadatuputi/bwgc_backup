@@ -4,6 +4,23 @@ LOG=/var/log/backup.log
 
 # If BACKUP is set, put the backup script in crontab
 
+# Prints why a cron schedule is unusable, or nothing and succeeds.
+schedule_error() {
+  if [ -z "$1" ]; then
+    echo "is empty"
+  elif [ "$(printf '%s' "$1" | wc -l)" -ne 0 ]; then
+    echo "contains a newline"
+  elif [ "$(printf '%s' "$1" | wc -w)" -ne 5 ]; then
+    echo "needs exactly 5 fields, got: $1"
+  else
+    case "$1" in
+      *[!0-9A-Za-z*,/\ ---]*) echo "has unexpected characters: $1" ;;
+      *) return 0 ;;
+    esac
+  fi
+  return 1
+}
+
 if [ -n "$BACKUP" ]; then
   # Validate BACKUP_SCHEDULE before appending it to the crontab.
   #
@@ -11,28 +28,10 @@ if [ -n "$BACKUP" ]; then
   # injects arbitrary crontab lines. And a malformed expression produces a line
   # cron silently ignores, which is the failure mode that lets backups stop
   # without anyone noticing -- one deployment ran eight months that way.
-  if [ -z "$BACKUP_SCHEDULE" ]; then
-    printf "ERROR: BACKUP_SCHEDULE is empty; refusing to start\n" >> $LOG
-    printf "ERROR: BACKUP_SCHEDULE is empty; refusing to start\n" >&2
+  if ! ERR=$(schedule_error "$BACKUP_SCHEDULE"); then
+    printf "ERROR: BACKUP_SCHEDULE %s; refusing to start\n" "$ERR" | tee -a $LOG >&2
     exit 1
   fi
-  if [ "$(printf '%s' "$BACKUP_SCHEDULE" | wc -l)" -ne 0 ]; then
-    printf "ERROR: BACKUP_SCHEDULE contains a newline; refusing to start\n" >> $LOG
-    printf "ERROR: BACKUP_SCHEDULE contains a newline; refusing to start\n" >&2
-    exit 1
-  fi
-  if [ "$(printf '%s' "$BACKUP_SCHEDULE" | wc -w)" -ne 5 ]; then
-    printf "ERROR: BACKUP_SCHEDULE needs exactly 5 fields, got: %s\n" "$BACKUP_SCHEDULE" >> $LOG
-    printf "ERROR: BACKUP_SCHEDULE needs exactly 5 fields, got: %s\n" "$BACKUP_SCHEDULE" >&2
-    exit 1
-  fi
-  case "$BACKUP_SCHEDULE" in
-    *[!0-9*,/\ ---]*)
-      printf "ERROR: BACKUP_SCHEDULE has unexpected characters: %s\n" "$BACKUP_SCHEDULE" >> $LOG
-      printf "ERROR: BACKUP_SCHEDULE has unexpected characters: %s\n" "$BACKUP_SCHEDULE" >&2
-      exit 1
-      ;;
-  esac
 
   sed -i "/ash \\/backup\\.sh /d" /etc/crontabs/root
   printf "Removing any existing crontab entries for backup.sh\n" >> $LOG
@@ -42,10 +41,14 @@ if [ -n "$BACKUP" ]; then
   # backup actually run recently? Both fail silently by default, which is why
   # they are checked rather than assumed.
   CHECK_SCHEDULE="${CHECK_SCHEDULE:-0 6 * * 1}"
-  if [ "$CHECK_SCHEDULE" != "disabled" ]; then
+  if [ "$CHECK_SCHEDULE" = "disabled" ]; then
+    :
+  elif ERR=$(schedule_error "$CHECK_SCHEDULE"); then
     sed -i "/ash \\/backup\\.sh check/d" /etc/crontabs/root
     echo "$CHECK_SCHEDULE ash /backup.sh check" >> /etc/crontabs/root
     printf "Adding status check crontab entry (%b)\n" "$CHECK_SCHEDULE" >> $LOG
+  else
+    printf "ERROR: CHECK_SCHEDULE %s; the weekly status check is not scheduled\n" "$ERR" | tee -a $LOG >&2
   fi
 
   printf "Starting the cron daemon\n" >> $LOG

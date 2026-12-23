@@ -101,3 +101,15 @@ rm -rf "$REMOTE_DIR"; mkdir -p "$REMOTE_DIR"
 BACKUP_DIR=/tmp/elsewhere BACKUP_RCLONE_CONF="$RC" BACKUP_RCLONE_DEST="$REMOTE_DIR" sh /backup.sh rclone >/dev/null 2>&1
 assert_status $? 0 "rclone backup with another BACKUP_DIR succeeds"
 assert_eq "$(ls "$REMOTE_DIR" | grep -c '^bw_backup_')" 1 "the archive reaches the remote whatever BACKUP_DIR says"
+
+# The prune stays in DEST: archives in its subfolders are not touched.
+reset_data
+reset_remote
+mkdir -p "$REMOTE_DIR/keep"
+NESTED="$REMOTE_DIR/keep/bw_backup_manual.tar.gz"
+printf 'kept by hand\n' > "$NESTED"
+make_old "$REMOTE_DIR"/bw_backup_2000-* "$NESTED"
+BACKUP_DAYS=1 BACKUP_RCLONE_CONF="$RC" BACKUP_RCLONE_DEST="$REMOTE_DIR" sh /backup.sh rclone >/dev/null 2>&1
+assert_status $? 0 "rclone backup with a remote subfolder succeeds"
+assert_no_file "$REMOTE_DIR/bw_backup_2000-01-01-000000.tar.gz" "an old archive in DEST is deleted"
+assert_file "$NESTED" "an old archive in a subfolder of DEST is left alone"

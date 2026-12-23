@@ -72,3 +72,12 @@ OUT=$(env -u SMTP_HOST sh /backup.sh local,email 2>&1); STATUS=$?
 assert_status "$STATUS" 0 "local,email without SMTP_HOST still exits 0 for local"
 assert_eq "$(ls /data/backups | grep -c '^bw_backup_')" 1 "the local archive is made"
 assert_contains "$OUT" "SMTP_HOST is not set" "the email method says why it failed"
+
+# No method at all is refused before an archive is made.
+for ARG in "" ","; do
+	reset_data
+	OUT=$(sh /backup.sh "$ARG" 2>&1); STATUS=$?
+	assert_status "$STATUS" 1 "backup '$ARG' is refused"
+	assert_eq "$(ls /data/backups | grep -c '^bw_backup_')" 0 "backup '$ARG' makes no archive"
+	assert_contains "$OUT" "no backup method given" "backup '$ARG' says why"
+done

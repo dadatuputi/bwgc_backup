@@ -104,7 +104,7 @@ if [ "$BACKUP_EMAIL_NOTIFY" = "true" ] && [ -z "${SMTP_HOST:-}" ]; then
 fi
 
 # Initialize e-mail if (using e-mail backup OR BACKUP_EMAIL_NOTIFY is set) AND ssmtp has not been configured
-if { case ",${1:-}," in *,email,*) true ;; *) false ;; esac || [ "$BACKUP_EMAIL_NOTIFY" = "true" ]; } && [ ! -f "$MUTTRC" ]; then
+if { case ",${1:-}," in *,email,*) true ;; *) false ;; esac || [ "$BACKUP_EMAIL_NOTIFY" = "true" ]; } && [ -n "${SMTP_HOST:-}" ] && [ ! -f "$MUTTRC" ]; then
   # SMTP_SECURITY takes vaultwarden's values. Mutt 2 requires TLS unless told
   # otherwise (ssl_force_tls is on by default), so every mode sets it: "off"
   # could not send at all, and "starttls" must not depend on that default to
@@ -241,7 +241,7 @@ rclone_prune() {
   # days old. --min-age takes the same cutoff, so the remote keeps the same
   # archives as the local directory and the copy never sends back one the
   # prune has removed.
-  if ! PRUNE_OUT=$(rclone --config "$BACKUP_RCLONE_CONF" delete --include 'bw_backup_*' --min-age "$((BACKUP_DAYS + 1))d" "$DEST" 2>&1); then
+  if ! PRUNE_OUT=$(rclone --config "$BACKUP_RCLONE_CONF" delete --include '/bw_backup_*' --min-age "$((BACKUP_DAYS + 1))d" "$DEST" 2>&1); then
     printf "Could not prune %s:\n  %s" "$DEST" "$PRUNE_OUT"
     return 1
   fi
@@ -347,7 +347,7 @@ make_backup() {
       ;;
     *)
       # -name guards against deleting anything else the operator keeps here.
-      find "$BACKUP_DIR" -type f -name 'bw_backup_*' -mtime +"$BACKUP_DAYS" -exec rm -f {} \;
+      find "$BACKUP_DIR" -maxdepth 1 -type f -name 'bw_backup_*' -mtime +"$BACKUP_DAYS" -exec rm -f {} \;
       ;;
   esac
 
@@ -380,7 +380,10 @@ backup(){
       ;;
 
     email)
-      if [ -n "$RESULT" ]; then
+      if [ -z "${SMTP_HOST:-}" ]; then
+        printf "SMTP_HOST is not set, so the archive cannot be e-mailed"
+        return 1
+      elif [ -n "$RESULT" ]; then
         FILENAME=$(basename $RESULT)
         BODY=$(email_body $FILENAME)
         if ! email_send "$SMTP_FROM_NAME - $FILENAME" "$BODY" $RESULT; then
@@ -436,7 +439,7 @@ backup(){
           [ -n "$REMOTE" ] || continue
           PUSH_TOTAL_CNT=$(($PUSH_TOTAL_CNT + 1))
           DEST="$REMOTE$BACKUP_RCLONE_DEST"
-          if ! PUSH_LOG_ITEM="$(rclone --config "$BACKUP_RCLONE_CONF" copy --transfers 1 --include 'bw_backup_*' "$BACKUP_DIR" "$DEST" 2>&1)"; then
+          if ! PUSH_LOG_ITEM="$(rclone --config "$BACKUP_RCLONE_CONF" copy --transfers 1 --include '/bw_backup_*' "$BACKUP_DIR" "$DEST" 2>&1)"; then
             PUSH_ERROR_LOG="${PUSH_ERROR_LOG}Copy log with ${REMOTE}\n==========\n${PUSH_LOG_ITEM}\n==========\n\n"
             PUSH_FAILED_CNT=$(($PUSH_FAILED_CNT + 1))
             continue
@@ -944,6 +947,11 @@ case "${1:-}" in
     
     # validate backup methods - fail fast
     METHODS=$(printf "%s" "${1:-}" | tr ',' ' ')
+    if [ -z "$(printf '%s' "$METHODS" | tr -d ' ')" ]; then
+      log_error "Error: no backup method given."
+      printf '%b\n' "$USAGE" >&2
+      exit 1
+    fi
     for METHOD in $METHODS; do
       case " $VALID " in *" $METHOD "*) continue ;; esac
       ERROR=$(printf "Invalid backup method '%s'; backup failed\n" "$METHOD")

@@ -19,7 +19,6 @@ set -u
 : "${BACKUP_EMAIL_TO:=}"
 : "${BACKUP_ENV:=false}"
 : "${BACKUP_DAYS:=}"
-: "${BACKUP_DIR:=/data/backups}"
 : "${BACKUP_ENCRYPTION_KEY:=}"
 : "${BACKUP_RCLONE_CONF:=}"
 : "${BACKUP_RCLONE_DEST:=}"
@@ -32,6 +31,7 @@ set -u
 : "${SMTP_FROM_NAME:=Bitwarden}"
 
 LOG=/var/log/backup.log
+BACKUP_DIR=/data/backups
 MUTTRC=/tmp/muttrc
 DOCKER_API_VERSION=${DOCKER_API_VERSION:-1.43}
 export DOCKER_API_VERSION
@@ -254,7 +254,7 @@ rclone_prune() {
 # * config.json
 # * rsa_key* files
 # Args:
-#   None
+#   $1 - "noprune" to keep every existing archive (the restore's safety backup)
 # Behavior:
 #   Creates a compressed tarball of vaultwarden data (attachments, sends, config, rsa_key*, .env if enabled)
 #   and a temporary sqlite3 backup. If BACKUP_ENCRYPTION_KEY is set the tarball is encrypted with openssl.
@@ -264,10 +264,14 @@ rclone_prune() {
 make_backup() {
   # use sqlite3 to create backup (avoids corruption if db write in progress)
   SQL_NAME="db.sqlite3"
-  SQL_BACKUP_DIR="/tmp"
+  if ! SQL_BACKUP_DIR=$(mktemp -d); then
+    log_error "Failed to create a temporary directory"
+    return 1
+  fi
   SQL_BACKUP_NAME=$SQL_BACKUP_DIR/$SQL_NAME
   if ! sqlite3 /data/$SQL_NAME ".backup '$SQL_BACKUP_NAME'"; then
     log_error "Failed to backup SQLite database"
+    rm -rf "$SQL_BACKUP_DIR"
     return 1
   fi
 
@@ -283,7 +287,6 @@ make_backup() {
   FILES="$FILES $([ -r .env ] && [ "$BACKUP_ENV" = "true" ] && echo .env)"
 
   # tar up files and encrypt with openssl and encryption key
-  BACKUP_DIR=/$DATA/backups
   mkdir -p "$BACKUP_DIR"
   # Names are second-resolution, and restore_backup writes an emergency backup
   # into this directory before restoring, so a collision would overwrite the
@@ -313,30 +316,30 @@ make_backup() {
     if ! BW_KEY="$BACKUP_ENCRYPTION_KEY" tar czf - -C / $FILES -C "$SQL_BACKUP_DIR" "$SQL_NAME" \
         | BW_KEY="$BACKUP_ENCRYPTION_KEY" openssl enc -e -aes256 -salt -pbkdf2 -pass env:BW_KEY -out "$PARTIAL_FILE"; then
       log_error "$(printf "Failed to create encrypted backup")"
-      rm -f "$SQL_BACKUP_NAME" "$PARTIAL_FILE"
+      rm -rf "$SQL_BACKUP_DIR" "$PARTIAL_FILE"
       return 1
     fi
     set +o pipefail
   else
     if ! tar czf "$PARTIAL_FILE" -C / $FILES -C $SQL_BACKUP_DIR "$SQL_NAME"; then
       log_error "$(printf "Failed to create tar backup")"
-      rm -f "$SQL_BACKUP_NAME" "$PARTIAL_FILE"
+      rm -rf "$SQL_BACKUP_DIR" "$PARTIAL_FILE"
       return 1
     fi
   fi
 
   if ! mv "$PARTIAL_FILE" "$BACKUP_FILE"; then
     log_error "$(printf "Failed to move the finished archive to %s" "$BACKUP_FILE")"
-    rm -f "$SQL_BACKUP_NAME" "$PARTIAL_FILE"
+    rm -rf "$SQL_BACKUP_DIR" "$PARTIAL_FILE"
     return 1
   fi
 
-  # cleanup tmp folder
-  rm -f "$SQL_BACKUP_NAME"
+  rm -rf "$SQL_BACKUP_DIR"
 
   # rm any backups older than BACKUP_DAYS (only if BACKUP_DAYS is a positive integer)
-  case "$BACKUP_DAYS" in
-    ''|*[!0-9]*)
+  case "${1:-}:$BACKUP_DAYS" in
+    noprune:*) ;;
+    *:|*:*[!0-9]*)
       log "BACKUP_DAYS is not set or not a positive integer; skipping old-backup pruning" "WARNING"
       ;;
     *)
@@ -532,7 +535,7 @@ restore_backup() {
   # Create backup using existing local backup function
   log "Creating backup of current state before restoration..."
 
-  EMERGENCY_BACKUP=$(make_backup)
+  EMERGENCY_BACKUP=$(make_backup noprune)
   BACKUP_EXIT_CODE=$?
 
   if [ $BACKUP_EXIT_CODE -ne 0 ]; then
@@ -595,6 +598,12 @@ restore_backup() {
   fi
   
   
+  if [ ! -f "$RESTORE_TMP_DIR/db.sqlite3" ]; then
+    log_error "Could not find database in backup."
+    rm -rf "$RESTORE_TMP_DIR"
+    exit 1
+  fi
+
   # Stop the vault before restoring. Restore overwrites /data/db.sqlite3 in
   # place, and doing that while vaultwarden holds it open risks losing writes or
   # corrupting the database, so failure to stop it aborts.
@@ -619,40 +628,27 @@ restore_backup() {
   fi
   
   # Restore the SQLite database
-  if [ -f "$RESTORE_TMP_DIR/db.sqlite3" ]; then
-    log "Restoring database..."
-    if [ -f "/data/db.sqlite3" ]; then
-      rm -f "/data/db.sqlite3"
-    fi
+  log "Restoring database..."
+  rm -f "/data/db.sqlite3"
 
-    # Remove the sidecars belonging to the database being replaced. They pair a
-    # restored database with another database's journal, which SQLite may refuse
-    # to open or may use to replay stale frames over it. The archive holds none:
-    # sqlite3 .backup produces a single consistent file.
-    for sidecar in /data/db.sqlite3-wal /data/db.sqlite3-shm /data/db.sqlite3-journal; do
-      if [ -e "$sidecar" ]; then
-        rm -f "$sidecar" && log "$(printf "Removed stale %s from the previous database" "$sidecar")"
-      fi
-    done
-    
-    # Restore the database
-    cp "$RESTORE_TMP_DIR/db.sqlite3" "/data/db.sqlite3"
-    RET_CODE=$?
-    if [ $RET_CODE -ne 0 ]; then
-      log_error "Failed to restore database. Exiting"
-      rm -rf "$RESTORE_TMP_DIR"
-      exit 1
-    else
-      log "Database restored successfully."
-      # Set correct permissions for db file
-      chmod 644 "/data/db.sqlite3" || true
+  # Remove the sidecars belonging to the database being replaced. They pair a
+  # restored database with another database's journal, which SQLite may refuse
+  # to open or may use to replay stale frames over it. The archive holds none:
+  # sqlite3 .backup produces a single consistent file.
+  for sidecar in /data/db.sqlite3-wal /data/db.sqlite3-shm /data/db.sqlite3-journal; do
+    if [ -e "$sidecar" ]; then
+      rm -f "$sidecar" && log "$(printf "Removed stale %s from the previous database" "$sidecar")"
     fi
-  else
-    log_error "Could not find database in backup."
+  done
+
+  if ! cp "$RESTORE_TMP_DIR/db.sqlite3" "/data/db.sqlite3"; then
+    log_error "Failed to restore database. Exiting"
     rm -rf "$RESTORE_TMP_DIR"
     exit 1
   fi
-  
+  log "Database restored successfully."
+  chmod 644 "/data/db.sqlite3" || true
+
   # Restore other files and directories
 
   log "Restoring data files..."
@@ -946,15 +942,14 @@ case "${1:-}" in
     # validate backup methods - fail fast
     METHODS=$(printf "%s" "${1:-}" | tr ',' ' ')
     for METHOD in $METHODS; do
-      if ! echo $VALID | grep -q -w "$METHOD"; then
-        ERROR=$(printf "Invalid backup method '%s'; backup failed\n" "$METHOD")
-        log_error "$ERROR"
-        printf '%b\n' "$USAGE" >&2
-        if [ "$BACKUP_EMAIL_NOTIFY" = "true" ]; then
-          email_send "$SMTP_FROM_NAME - Backup Failed" "$ERROR"
-        fi
-        exit 1
+      case " $VALID " in *" $METHOD "*) continue ;; esac
+      ERROR=$(printf "Invalid backup method '%s'; backup failed\n" "$METHOD")
+      log_error "$ERROR"
+      printf '%b\n' "$USAGE" >&2
+      if [ "$BACKUP_EMAIL_NOTIFY" = "true" ]; then
+        email_send "$SMTP_FROM_NAME - Backup Failed" "$ERROR"
       fi
+      exit 1
     done
 
     # create backup file

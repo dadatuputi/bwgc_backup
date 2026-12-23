@@ -93,3 +93,11 @@ assert_status $? 0 "a remote whose name has a space is pushed to"
 assert_eq "$(ls "$SP_DIR" | grep -c '^bw_backup_')" 1 "the archive reaches the remote with a space in its name"
 assert_not_contains "$sp_out" "Failed to copy" "no remote is split into its words"
 rm -rf "$SP_DIR" "$SP_CONF"
+
+# Archives are always written to /data/backups, so rclone copies from there
+# whatever BACKUP_DIR says.
+reset_data
+rm -rf "$REMOTE_DIR"; mkdir -p "$REMOTE_DIR"
+BACKUP_DIR=/tmp/elsewhere BACKUP_RCLONE_CONF="$RC" BACKUP_RCLONE_DEST="$REMOTE_DIR" sh /backup.sh rclone >/dev/null 2>&1
+assert_status $? 0 "rclone backup with another BACKUP_DIR succeeds"
+assert_eq "$(ls "$REMOTE_DIR" | grep -c '^bw_backup_')" 1 "the archive reaches the remote whatever BACKUP_DIR says"

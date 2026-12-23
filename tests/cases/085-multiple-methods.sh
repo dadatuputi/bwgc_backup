@@ -65,3 +65,10 @@ reset_data
 OUT=$(sh /backup.sh 'l.cal' 2>&1); STATUS=$?
 assert_status "$STATUS" 1 "a method name that only matches as a pattern is refused"
 assert_contains "$OUT" "Invalid backup method 'l.cal'" "the refused method is named"
+
+# email without SMTP settings fails that method only.
+reset_data
+OUT=$(env -u SMTP_HOST sh /backup.sh local,email 2>&1); STATUS=$?
+assert_status "$STATUS" 0 "local,email without SMTP_HOST still exits 0 for local"
+assert_eq "$(ls /data/backups | grep -c '^bw_backup_')" 1 "the local archive is made"
+assert_contains "$OUT" "SMTP_HOST is not set" "the email method says why it failed"

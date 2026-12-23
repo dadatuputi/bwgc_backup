@@ -104,7 +104,7 @@ if [ "$BACKUP_EMAIL_NOTIFY" = "true" ] && [ -z "${SMTP_HOST:-}" ]; then
 fi
 
 # Initialize e-mail if (using e-mail backup OR BACKUP_EMAIL_NOTIFY is set) AND ssmtp has not been configured
-if { case ",${1:-}," in *,email,*) true ;; *) false ;; esac || [ "$BACKUP_EMAIL_NOTIFY" = "true" ]; } && [ ! -f "$MUTTRC" ]; then
+if { case ",${1:-}," in *,email,*) true ;; *) false ;; esac || [ "$BACKUP_EMAIL_NOTIFY" = "true" ]; } && [ -n "${SMTP_HOST:-}" ] && [ ! -f "$MUTTRC" ]; then
   # SMTP_SECURITY takes vaultwarden's values. Mutt 2 requires TLS unless told
   # otherwise (ssl_force_tls is on by default), so every mode sets it: "off"
   # could not send at all, and "starttls" must not depend on that default to
@@ -380,7 +380,10 @@ backup(){
       ;;
 
     email)
-      if [ -n "$RESULT" ]; then
+      if [ -z "${SMTP_HOST:-}" ]; then
+        printf "SMTP_HOST is not set, so the archive cannot be e-mailed"
+        return 1
+      elif [ -n "$RESULT" ]; then
         FILENAME=$(basename $RESULT)
         BODY=$(email_body $FILENAME)
         if ! email_send "$SMTP_FROM_NAME - $FILENAME" "$BODY" $RESULT; then
